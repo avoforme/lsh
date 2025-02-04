@@ -439,25 +439,21 @@ int run_one_program(struct context *context, const struct program *program, stru
 	int rc = -ENOSYS;
 
 	// Your code goes here (Section 3 & 7) 
-	if(strcmp(argv->argv[0], "true") == 0) {
-		return 0;
-	}
-	if(strcmp(argv->argv[0], "false") == 0) {
-		return 1;
-	}
+	int status;
 	
     rc = fork();
     if (rc < 0) { // fork failed
         fprintf(stderr, "fork failed\n");
         exit(1);
     } else if (rc == 0) { // child 
-    	execvp(argv->argv[0], argv->argv);
-    	_exit(1);
+    	 if (execvp(argv->argv[0], argv->argv) == -1) {
+            perror("execvp failed");
+            _exit(1); // Exit child if exec fails
+        }
     } else { // parent 
-        int status;
         waitpid(rc, &status, 0); 
     }
-	rc = 0;
+	rc = status;
 
     return rc;
 }
@@ -528,51 +524,56 @@ int run_pipe_programs(struct context *context, const struct program *program, st
     
 	int pipe_fds[2]; // [0] for reading from, [1] for writing into
     if (pipe(pipe_fds) == -1) {
+        perror("pipe");
         return -1;
     }
 
-    int pid1 = fork();
-    if (pid1 == -1) {
-        return -1;
-    }
 
-    if (pid1 == 0) { // Child 1 (Left command)
-        close(pipe_fds[0]); // Close unused read end
-        dup2(pipe_fds[1], STDOUT_FILENO); // Redirect stdout to pipe
-        close(pipe_fds[1]); // Close original write end
-
-		struct run_context *new_run_context = malloc(sizeof(struct run_context));
-		new_run_context->stdout_fd = pipe_fds[1];
-        run_program(context, program->lhs, new_run_context); // Run left command
-        exit(1); // Only reaches here if exec fails
+	int pid1 = fork();
+    if (pid1 == 0) { 
+	 	close(pipe_fds[0]); 
+        dup2(pipe_fds[1], STDOUT_FILENO); 
+        close(pipe_fds[1]); 
+	
+    
+    	if (run_program(context, program->lhs, run_context) != 0) {  
+            _exit(1); 
+        }
+		
+        exit(0); 
     }
 
     int pid2 = fork();
-	rc = pid2;
     if (pid2 == -1) {
         perror("fork");
         return -1;
     }
 
     if (pid2 == 0) { 
-        close(pipe_fds[1]); 
-        dup2(pipe_fds[0], STDIN_FILENO); 
-        close(pipe_fds[0]); 
+		close(pipe_fds[1]); 
+		dup2(pipe_fds[0], STDIN_FILENO); 
+		close(pipe_fds[0]); 
 
-		struct run_context *new_run_context = malloc(sizeof(struct run_context));
-		new_run_context->stdin_fd = pipe_fds[0];
-
-        run_program(context, program->rhs, new_run_context); 
-        exit(1);
+		if (run_program(context, program->rhs, run_context) !=0) {
+            _exit(1); 
+        }
+        exit(0); 
     }
 
     close(pipe_fds[0]);
     close(pipe_fds[1]);
-
     int status1, status2;
     waitpid(pid1, &status1, 0);
     waitpid(pid2, &status2, 0);
-	rc=0;
+	// printf("status lhs: status1 %d of program\n", status1);
+	// printf("status rhs: status2 %d", status2); 
+
+	if (status1 != 0 || status2 !=0){
+		rc = 1;
+	}
+	else{
+		rc = 0;
+	}
 	return rc;
 }
 
