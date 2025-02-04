@@ -379,6 +379,8 @@ int run_fg_statement(struct context *context, const struct statement *statement,
 		tdelete((void *)(uintptr_t)pid, &context->pid_wait_tree, pid_wait_tree_compare);
 		// Here we want to wait on the child process with process id 'pid'.
 		// Your code goes here (Section 5)
+		
+		// For each child process, we want to wait for them
 		waitpid(pid, NULL, 0);
 	}
 }
@@ -388,7 +390,10 @@ int run_fg_statement(struct context *context, const struct statement *statement,
 int is_builtin(const char *argv0) {
 	if (strcmp(argv0, "exit") == 0) return 1;
 	// Your code goes here (Sections 4 & 5)
+
+	// Recognize cd as an intrinsic
 	if (strcmp(argv0, "cd") == 0) return 1;
+	// Recognize wait as an intrinsic
 	if (strcmp(argv0, "wait") == 0) return 1;
 	
 	return 0;
@@ -408,14 +413,18 @@ int handle_builtin(struct context *context, char **argv, int argc) {
 	
 
 	// Your code goes here (Sections 4 & 5)
+	
+	// cd case with no arguments (change directory to the user’s home directory, typically defined by the $HOME environment variable)
 	if ((strcmp(argv[0], "cd") == 0) && (argc ==1)) {
 		chdir(getenv("HOME"));
 	}
 
+	// cd case with a single argument (change directory to the specified path)
 	if ((strcmp(argv[0], "cd") == 0) && (argc ==2)) {
 		chdir(argv[1]);
 	}
 	
+	// Wait for the child proccesses specified
 	if (strcmp(argv[0], "wait") == 0) {
 		context_empty_pid_wait_tree(context); 
 
@@ -441,19 +450,20 @@ int run_one_program(struct context *context, const struct program *program, stru
 	// Your code goes here (Section 3 & 7) 
 	int status;
 	
+	 // Create a child process
     rc = fork();
     if (rc < 0) { // fork failed
         fprintf(stderr, "fork failed\n");
         exit(1);
     } else if (rc == 0) { // child 
+		// Execute the program with arguments
     	 if (execvp(argv->argv[0], argv->argv) == -1) {
-            perror("execvp failed");
-            _exit(1); // Exit child if exec fails
+            _exit(1); // Return 1 in status to parent if the program isn't successful
         }
     } else { // parent 
         waitpid(rc, &status, 0); 
     }
-	rc = status;
+	rc = status; // Return status of the desired program
 
     return rc;
 }
@@ -495,14 +505,18 @@ out:
 // Note: need to keep track of all background child PIDs in case the user wants to call wait
 void run_bg_statement(struct context *context, const struct statement *statement, struct run_context *run_context) {
 	// Your code goes here (Section 5)
+	
+	// Create a child proccess
 	int rc = fork();
 	if (rc < 0) { 
 		fprintf(stderr, "fork failed\n");
 		exit(1);
-	} else if (rc == 0) { 
+	} else if (rc == 0) { //Inside child process
+		// Run statement
 		run_fg_statement(context, statement, run_context);
 		_exit(1);
 	} else {
+		// Add the child to the wait tree
 		context_pid_wait_tree_add(context, rc); 
     }
 
@@ -517,32 +531,29 @@ void run_bg_statement(struct context *context, const struct statement *statement
 int run_pipe_programs(struct context *context, const struct program *program, struct run_context *run_context) {
 	int rc = -ENOSYS;
 	// Your code goes here (Section 7)
-	// print_pipe_programs(stdout, program, 0);
-	// printf("try printing the left pipe");
-	// print_program(stdout, program->lhs, 0);
-	// printf("\n-----\n");
-    
+
 	int pipe_fds[2]; // [0] for reading from, [1] for writing into
     if (pipe(pipe_fds) == -1) {
         perror("pipe");
         return -1;
     }
 
-
+	// Fork first child (lhs program)
 	int pid1 = fork();
     if (pid1 == 0) { 
 	 	close(pipe_fds[0]); 
-        dup2(pipe_fds[1], STDOUT_FILENO); 
+        dup2(pipe_fds[1], STDOUT_FILENO);  // Redirect stdout to pipe write end
         close(pipe_fds[1]); 
 	
     
     	if (run_program(context, program->lhs, run_context) != 0) {  
-            _exit(1); 
+            _exit(1); // Exit with status 1 (failure) if lhs fails
         }
 		
-        exit(0); 
+        exit(0); // Exit with status 0 (success) if lhs succeeds
     }
 
+	// Fork second child (rhs program)
     int pid2 = fork();
     if (pid2 == -1) {
         perror("fork");
@@ -551,23 +562,25 @@ int run_pipe_programs(struct context *context, const struct program *program, st
 
     if (pid2 == 0) { 
 		close(pipe_fds[1]); 
-		dup2(pipe_fds[0], STDIN_FILENO); 
+		dup2(pipe_fds[0], STDIN_FILENO); // Redirect stdin to pipe read end
 		close(pipe_fds[0]); 
 
 		if (run_program(context, program->rhs, run_context) !=0) {
-            _exit(1); 
+            _exit(1);  // Exit with status 1 (failure) if rhs fails
         }
-        exit(0); 
+        exit(0); // Exit with status 0 (success) if rhs succeeds
     }
 
+	// Parent process closes pipe ends
     close(pipe_fds[0]);
     close(pipe_fds[1]);
+	
+	// Wait for both child processes
     int status1, status2;
     waitpid(pid1, &status1, 0);
     waitpid(pid2, &status2, 0);
-	// printf("status lhs: status1 %d of program\n", status1);
-	// printf("status rhs: status2 %d", status2); 
 
+    // Determine final return status
 	if (status1 != 0 || status2 !=0){
 		rc = 1;
 	}
@@ -582,29 +595,11 @@ int run_and_programs(struct context *context, const struct program *program, str
 	int rc = -ENOSYS;
 
 	// Your code goes here (Section 6)
-	// print_and_programs(stdout, program, 0);
-	// struct program* leftest_program = *program;
-	// while (leftest_program != NULL && leftest_program->lhs != NULL) {
-    //     leftest_program = leftest_program->lhs;  // Traverse left until lhs is NULL
-    // }
-	// print_program(stdout, leftest_program,0);
-	// printf("\nwth %d\n",run_program(context, program->rhs, run_context));
-	// printf("\n1)this is left hand side");
-	// print_program(stdout, program->lhs, 0);
-	// printf("\n2)this is right hand side");
-	// print_program(stdout, program->rhs, 0);
-	// printf("%d hello", program->lhs->run_fn(context, program->lhs, run_context));
 
-	// printf("----");
-
-	// print_program(stdout,  program->lhs, 0);
+    // Execute the left-hand side program
 	rc = run_program(context, program->lhs, run_context);
-	// printf("%d", rc);
-	// print_program(stdout,  program->rhs, 0);
-	// rc = run_program(context, program->rhs, run_context);
-	// printf("%d", rc);
 
-	// printf("%d", rc);
+	// If lhs succeeds (rc = 0), execute the rhs program
 	if (rc == 0) {
 		rc = run_program(context, program->rhs, run_context);
 	}
@@ -616,11 +611,11 @@ int run_or_programs(struct context *context, const struct program *program, stru
 	int rc = -ENOSYS;
 
 	// Your code goes here (Section 6)
-	// print_or_programs(stdout, program, 0);
 
+	// Execute the left-hand side program
 	rc = run_program(context, program->lhs, run_context);
-	// printf("%d", rc);
 
+	// If lhs fails (rc != 0), execute the rhs program
 	if (rc != 0) {
 		rc = run_program(context, program->rhs, run_context);
 	}
